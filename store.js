@@ -5,11 +5,13 @@
   const Core = root.HallCore || require('./core.js');
   const { HallError } = Core;
 
-  // 后端只有两个动作：read(path) 和 write(path, text, sha, message)。
+  // 后端有三个动作：read(path)、write(path, text, sha, message) 和 history(page)。
   // write 时如果文件已经被别人改过，抛出 'stale'。
 
+  const PAGE = 30; // 修改记录每次读几条
+
   function githubBackend({ owner, repo, token, apiBase }) {
-    const base = (apiBase || 'https://api.github.com') + '/repos/' + owner + '/' + repo + '/contents/';
+    const base = (apiBase || 'https://api.github.com') + '/repos/' + owner + '/' + repo + '/';
 
     async function call(path, options) {
       const abort = new AbortController();
@@ -42,7 +44,7 @@
 
     return {
       async read(path) {
-        const { status, body } = await call(path);
+        const { status, body } = await call('contents/' + path);
         if (status === 404) return null;
         if (status !== 200) fail(status);
         return { sha: body.sha, text: Core.b64ToText(body.content) };
@@ -50,29 +52,38 @@
       async write(path, text, sha, message) {
         const payload = { message, content: Core.textToB64(text) };
         if (sha) payload.sha = sha;
-        const { status } = await call(path, { method: 'PUT', body: JSON.stringify(payload) });
+        const { status } = await call('contents/' + path, { method: 'PUT', body: JSON.stringify(payload) });
         if (status === 200 || status === 201) return;
         // 409：别人刚改过；422：我们以为文件不存在，但别人刚建好
         if (status === 409 || status === 422) throw new HallError('stale');
         fail(status);
+      },
+      // 修改记录就是 commit 历史，时间由 GitHub 记下。新的在前
+      async history(page) {
+        const { status, body } = await call('commits?per_page=' + PAGE + '&page=' + page);
+        if (status !== 200) fail(status);
+        return body.map((c) => ({ at: c.commit.author.date, message: c.commit.message }));
       },
     };
   }
 
   // 试用模式：数据只存在这台设备上
   function localBackend(storage, seed) {
-    const name = (path) => 'hall-demo3:' + path;
+    const name = (path) => 'hall-demo4:' + path;
+    const log = () => JSON.parse(storage.getItem(name('log')) || '[]');
     return {
       async read(path) {
         const saved = storage.getItem(name(path));
         if (saved) return JSON.parse(saved);
         return seed[path] ? { sha: '0', text: JSON.stringify(seed[path]) } : null;
       },
-      async write(path, text, sha) {
+      async write(path, text, sha, message) {
         const now = await this.read(path);
         if ((now ? now.sha : null) !== (sha || null)) throw new HallError('stale');
         storage.setItem(name(path), JSON.stringify({ sha: String(Number(sha || 0) + 1), text }));
+        storage.setItem(name('log'), JSON.stringify([{ at: new Date().toISOString(), message }].concat(log()).slice(0, 200)));
       },
+      history: async (page) => log().slice((page - 1) * PAGE, page * PAGE),
     };
   }
 
@@ -116,12 +127,13 @@
         const next = apply(data);
         return next === data ? data : Core.prune(next, Core.dateKey(new Date()));
       }),
+      history: (page) => (writer || reader).history(page),
       loadPeople: async () => (await readJson('people.json', null)).value,
       updatePeople: (message, apply) => update('people.json', null, message, apply),
     };
   }
 
-  const api = { githubBackend, localBackend, createStore };
+  const api = { PAGE, githubBackend, localBackend, createStore };
   root.HallStore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,4 +1,4 @@
-// 页面。看时间表不需要口令；预订和修改要先输入口令。
+// 页面。看时间表不需要口令；预订和修改要先输入口令。每次改动都写进修改记录。
 (function () {
   'use strict';
   const C = window.HallCore;
@@ -14,8 +14,8 @@
     taken: ({ date, event }) => fullDay(date) + ' ' + C.range(event.start, event.end) + ' 已经有“' + event.title + '”，联系人：' + event.contact + '。请换一个时间。',
     gone: () => '这个预订刚被改动或取消了，请再看一下时间表。',
     notyours: () => '这是别人的预订，不能改。',
-    closed: () => '这个时间大堂不开放。',
-    blank: () => '请写上名称和联系人。',
+    closed: () => '结束时间最晚是 24:00。',
+    blank: () => '请写上事件和联系人。',
     login: () => '请先输入口令。',
     badpass: () => '口令不对，请再试一次。',
     passchars: () => '口令只能用字母和数字。',
@@ -53,7 +53,7 @@
     first: PAST,             // 左边那一列是第几周
     weekdaysOpen: false, dayPage: 0, saving: false,
     afterLogin: null, picked: null, draft: null, clash: null, done: null, picture: null,
-    people: null, person: null, newPass: null,
+    people: null, person: null, newPass: null, history: null,
   };
 
   // ---------- 小工具 ----------
@@ -195,7 +195,7 @@
     scroller = h('div', { class: 'weeks', tabindex: '0', 'aria-label': '各个主日的安排，可以左右滑动' },
       WEEKS.map((week) => h('section', { class: 'week', 'data-week': week },
         h('h2', null, C.dayText(week), h('span', null, sundayHint(week))),
-        C.dayRows(config, data, week).map((r) => slot(week, r)))));
+        C.dayRows(data, week).map((r) => slot(week, r)))));
     scroller.addEventListener('scroll', () => {
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {
@@ -319,9 +319,52 @@
       h('h1', null, user.name),
       h('p', null, user.admin ? '您是管理者，可以修改所有人的预订。' : '您可以预订，也可以修改自己的预订。'),
       user.admin && button('管理使用者和口令', openPeople, 'wide'),
+      user.admin && button('修改记录', openHistory, 'wide'),
       button('退出口令', logout, 'wide'),
       backButton('回到时间表'),
     ].filter(Boolean);
+  }
+
+  // ---------- 修改记录 ----------
+  // 写进 commit 的内容：谁、几号口令、改了什么、事件是谁创建的。时间由 GitHub 记下
+  const who = () => state.user.name + '（口令 ' + state.user.no + ' 号）';
+  const detail = (item, date) => describe(item, date) + '，联系人 ' + item.contact;
+  function record(verb, item, { before, after }) {
+    return [
+      state.user.name + ' ' + verb + '：' + item.title + ' ' + C.dayText(item.date || item.from), '',
+      '操作人：' + who(), '事件创建者：' + item.creator,
+      before && '原来：' + before, after && (before ? '改为：' : '内容：') + after,
+    ].filter((x) => x != null).join('\n');
+  }
+  const recordPeople = (what) => state.user.name + ' ' + what + '\n\n操作人：' + who();
+
+  function openHistory() {
+    save(() => store.history(1), (list) => { state.history = { list, page: 1, more: list.length === S.PAGE }; open('history'); });
+  }
+  function moreHistory() {
+    const now = state.history;
+    save(() => store.history(now.page + 1), (list) => {
+      state.history = { list: now.list.concat(list), page: now.page + 1, more: list.length === S.PAGE };
+      render();
+    });
+  }
+  function viewHistory() {
+    const { list, more } = state.history;
+    const when = (at) => {
+      const d = new Date(at);
+      return d.getFullYear() + '年' + C.dayText(C.dateKey(d)) + ' ' + C.toText(d.getHours() * 60 + d.getMinutes());
+    };
+    return [
+      h('h1', null, '修改记录'),
+      !list.length && h('p', null, '还没有任何修改。'),
+      list.map(({ at, message }) => {
+        const [first, ...rest] = message.split('\n').filter(Boolean);
+        return h('div', { class: 'person' }, h('div', { class: 'soft' }, when(at)), h('strong', null, first), rest.map((line) => h('div', null, line)));
+      }),
+      h('div', { class: 'after' }),
+      more && button(state.saving ? '正在读取…' : '更早的记录', moreHistory, 'wide', { disabled: state.saving }),
+      backButton('回到时间表'),
+    ].flat().filter(Boolean);
   }
 
   // ---------- 看一个安排（小弹窗） ----------
@@ -331,7 +374,8 @@
     return h('div', { class: 'lines' },
       h('span', null, fullDay(e.date) + ' ' + C.range(e.start, e.end)),
       e.weekly && h('span', null, e.until ? '每周重复，到' + C.dayText(e.until) : '每周重复'),
-      h('span', null, '联系人：' + e.contact));
+      h('span', null, '联系人：' + e.contact),
+      e.creator && h('span', null, '创建者：' + e.creator));
   }
   function viewEvent() {
     const e = state.picked;
@@ -357,7 +401,7 @@
   function cancelButton(text, scope, news) {
     const e = state.picked;
     return button(state.saving ? '正在取消…' : text, () => save(
-      () => store.update(state.user.name + ' 取消 ' + describe(e, e.date) + (scope === 'rest' && e.weekly ? ' 起每周' : ''), (data) => C.remove(data, state.user, e, scope)),
+      () => store.update(record('取消', e, { before: detail(e, e.date) + (e.weekly ? (scope === 'rest' ? '，这次和以后每周' : '，只这一次') : '') }), (data) => C.remove(data, state.user, e, scope)),
       (data) => finish(data, e.date, '已经取消了', state.user.name + ' 取消了：' + news)), 'danger wide', { disabled: state.saving });
   }
   function viewCancel() {
@@ -375,15 +419,15 @@
   // ---------- 预订和修改 ----------
   function startNew(date, gap) {
     state.draft = { id: C.randomId(9), date, gap, start: null, end: null, title: '', contact: state.user.name, repeat: 'once' };
-    open('time');
+    open('form');
   }
   function startEdit(scope) {
     const e = state.picked;
     state.draft = {
-      id: C.randomId(9), old: e, scope, owner: e.owner, date: e.date, start: e.start, end: e.end, title: e.title, contact: e.contact,
+      id: C.randomId(9), old: e, scope, owner: e.owner, creator: e.creator, date: e.date, start: e.start, end: e.end, title: e.title, contact: e.contact,
       until: e.until, skip: (e.skip || []).filter((d) => d >= e.date),
     };
-    open('time');
+    open('form');
   }
   // 修改时，先把旧的拿掉再看哪里空闲
   function dataWithoutOld() {
@@ -392,7 +436,7 @@
   }
   function draftItem() {
     const d = state.draft;
-    const item = { id: d.id, owner: d.owner || state.user.id, title: d.title.trim(), contact: d.contact.trim() };
+    const item = { id: d.id, owner: d.owner || state.user.id, creator: d.creator || state.user.name, title: d.title.trim(), contact: d.contact.trim() };
     if (d.old ? d.old.weekly && d.scope === 'rest' : d.repeat !== 'once') {
       item.from = d.date;
       item.until = d.old ? d.until : d.repeat === 'always' ? null : C.addDays(d.date, (d.repeat - 1) * 7);
@@ -417,74 +461,94 @@
     return out.concat(backButton());
   }
 
-  // 第一步：时间。开始和结束各有两个滚轮：小时、分钟
-  function viewTime() {
+  // 时间、事件、联系人、重复，都在这一页
+  function defaultTime(d, gap, earliest) {
+    // 两边都空着就给常用的时间；前面有安排就接着它，后面有安排就排在它前一小时
+    let start = gap.start;
+    if (gap.start === 0) start = gap.end === C.DAY ? (C.weekOf(d.date) === d.date ? 9 : 19) * 60 : Math.max(0, gap.end - 60);
+    d.start = Math.min(Math.max(start, earliest), gap.end - C.STEP);
+    d.end = Math.min(d.start + 60, gap.end);
+  }
+  function timeProblem() {
     const d = state.draft;
-    const base = dataWithoutOld();
-    const earliest = C.earliestStart(d.date, new Date());
-    const free = C.freeGaps(state.config, base, d.date).filter((g) => g.end - C.STEP >= earliest);
-    const out = [h('h1', null, (d.old ? '修改 ' : '预订 ') + fullDay(d.date))];
-    if (!free.length) return out.concat(h('p', null, '这一天已经没有空闲时间了。'), backButton());
-    if (d.start == null) {
-      const gap = d.gap || free[0];
-      d.start = Math.max(gap.start, earliest);
-      d.end = Math.min(d.start + 60, gap.end);
+    if (d.end <= d.start) return '结束时间要比开始时间晚。';
+    if (d.start < C.earliestStart(d.date, new Date()) && !(d.old && d.start === d.old.start)) return '开始时间已经过去了。';
+    try {
+      C.add(dataWithoutOld(), { id: d.id, title: '-', contact: '-', date: d.date, start: d.start, end: d.end });
+      return null;
+    } catch (e) {
+      return explain(e);
     }
+  }
+
+  const REPEATS = [['once', '只这一次'], ['always', '每周，一直重复'], [4, '每周，共 4 次'], [8, '每周，共 8 次'], [12, '每周，共 12 次'], [26, '每周，共 26 次']];
+  function viewForm() {
+    const d = state.draft;
+    const off = { disabled: state.saving };
+    const earliest = C.earliestStart(d.date, new Date());
+    const free = C.freeGaps(dataWithoutOld(), d.date).filter((g) => g.end - C.STEP >= earliest);
+    const heading = h('h1', null, (d.old ? '修改 ' : '预订 ') + fullDay(d.date));
+    if (!free.length) return [heading, h('p', null, '这一天已经没有空闲时间了。'), backButton()];
+    if (d.start == null) defaultTime(d, d.gap || free[0], earliest);
 
     const verdict = h('p', { class: 'verdict', role: 'status' });
-    const next = button('下一步', () => open('details'), 'primary wide');
     const check = () => {
-      let problem = null;
-      if (d.end <= d.start) problem = '结束时间要比开始时间晚。';
-      else if (d.start < earliest && !(d.old && d.start === d.old.start)) problem = '开始时间已经过去了。';
-      else {
-        try {
-          C.add(state.config, base, { id: d.id, title: '-', contact: '-', date: d.date, start: d.start, end: d.end });
-        } catch (e) {
-          problem = explain(e);
-        }
-      }
+      const problem = timeProblem();
       verdict.textContent = problem || '可以预订：' + C.range(d.start, d.end) + '，共 ' + C.lengthText(d.end - d.start);
       verdict.classList.toggle('bad', Boolean(problem));
-      next.disabled = Boolean(problem);
     };
     const set = (name, value) => { d[name] = value; d.alsoSkip = null; check(); };
-    const hours = [];
-    for (let n = Math.floor(state.config.open / 60); n <= Math.floor(state.config.close / 60); n++) hours.push(n);
-    const minutes = [];
-    for (let n = 0; n < 60; n += C.STEP) minutes.push(n);
-    const clock = (name, label) => h('div', null,
-      h('h2', { class: 'time-title' }, label),
+    const upTo = (max, step) => Array.from({ length: Math.floor(max / step) + 1 }, (_, n) => n * step);
+    const clock = (name, label, lastHour) => h('div', null,
+      h('h2', null, label),
       h('div', { class: 'clock' },
-        wheel(label + '，小时', hours, Math.floor(d[name] / 60), '点', (v) => set(name, v * 60 + (d[name] % 60))),
+        wheel(label + '，小时', upTo(lastHour, 1), Math.floor(d[name] / 60), (v) => set(name, v * 60 + (d[name] % 60))),
         h('strong', null, ':'),
-        wheel(label + '，分钟', minutes, d[name] % 60, '分', (v) => set(name, Math.floor(d[name] / 60) * 60 + v))));
+        wheel(label + '，分钟', upTo(59, C.STEP), d[name] % 60, (v) => set(name, Math.floor(d[name] / 60) * 60 + v))));
     check();
-    out.push(
+
+    const field = (name) => h('input', Object.assign({ type: 'text', autocomplete: 'off', maxlength: '20', value: d[name], oninput: (e) => { d[name] = e.target.value; } }, off));
+    const title = field('title');
+    return [
+      heading,
       h('p', { class: 'soft' }, '空闲：' + free.map((g) => C.range(g.start, g.end)).join('、')),
-      clock('start', '开始时间'), clock('end', '结束时间'), verdict, next, backButton());
-    return out;
+      h('div', { class: 'clocks' }, clock('start', '开始', 23), clock('end', '结束', 24)),
+      verdict,
+      h('label', null, '事件', title),
+      h('div', { class: 'names' }, state.config.titles.map((t) => button(t, () => { d.title = title.value = t; }, null, off))),
+      h('label', { class: 'after' }, '联系人', field('contact')),
+      !d.old && h('h2', null, '每周重复吗？'),
+      !d.old && h('div', { class: 'grid two' }, REPEATS.map(([value, text]) => button(text, () => { readWheels(); d.repeat = value; d.alsoSkip = null; render(); },
+        value === d.repeat ? 'chosen' : null, Object.assign({ 'aria-pressed': String(value === d.repeat) }, off)))),
+      h('div', { class: 'after' }),
+      button(state.saving ? '正在保存…' : '确定', submit, 'primary wide', off),
+      backButton('不要了，回到时间表'),
+    ].filter(Boolean);
   }
+
+  // 滚轮还没停稳就点了别的按钮时，以眼前看到的位置为准
+  const readWheels = () => { for (const box of app.querySelectorAll('.wheel')) box.read(); };
 
   // 上下滑动选一个数，也可以直接点上下那两格
   const ROW = 48;
-  function wheel(label, values, value, unit, onpick) {
+  function wheel(label, values, value, onpick) {
     let current = Math.max(0, values.indexOf(value));
-    const rows = values.map((v, n) => h('div', { onclick: () => box.scrollTo({ top: n * ROW, behavior: 'smooth' }) }, String(v).padStart(2, '0') + ' ' + unit));
+    const rows = values.map((v, n) => h('div', { onclick: () => box.scrollTo({ top: n * ROW, behavior: 'smooth' }) }, String(v).padStart(2, '0')));
     const box = h('div', { class: 'wheel', tabindex: '0', role: 'spinbutton', 'aria-label': label, 'aria-valuemin': values[0], 'aria-valuemax': values[values.length - 1] }, rows);
     const mark = () => {
       rows.forEach((r, n) => r.classList.toggle('on', n === current));
       box.setAttribute('aria-valuenow', values[current]);
-      box.setAttribute('aria-valuetext', values[current] + unit);
+      box.setAttribute('aria-valuetext', values[current]);
     };
-    box.addEventListener('scroll', () => {
+    box.read = () => {
       if (!box.isConnected) return;
       const n = Math.max(0, Math.min(values.length - 1, Math.round(box.scrollTop / ROW)));
       if (n === current) return;
       current = n;
       mark();
       onpick(values[n]);
-    }, { passive: true });
+    };
+    box.addEventListener('scroll', box.read, { passive: true });
     box.addEventListener('keydown', (e) => {
       const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
       if (!step) return;
@@ -495,35 +559,12 @@
     box.place = () => { box.scrollTop = current * ROW; }; // 放进页面之后才能滚到位
     return box;
   }
-  function reveal(id) {
-    const node = document.getElementById(id);
-    if (node) node.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }
-
-  // 第二步：名称、联系人、重复
-  const REPEATS = [['once', '只这一次'], ['always', '每周，一直重复'], [4, '每周，共 4 次'], [8, '每周，共 8 次'], [12, '每周，共 12 次'], [26, '每周，共 26 次']];
-  function viewDetails() {
-    const d = state.draft;
-    const field = (name) => h('input', { type: 'text', autocomplete: 'off', maxlength: '20', value: d[name], disabled: state.saving, oninput: (e) => { d[name] = e.target.value; } });
-    const title = field('title');
-    return [
-      h('h1', null, fullDay(d.date) + ' ' + C.range(d.start, d.end)),
-      h('label', null, '名称', title),
-      state.config.titles.length > 0 && h('div', { class: 'names' }, state.config.titles.map((t) => button(t, () => { d.title = title.value = t; }, null, { disabled: state.saving }))),
-      h('label', { class: 'after' }, '联系人', field('contact')),
-      !d.old && h('h2', null, '每周重复吗？'),
-      !d.old && h('div', { class: 'grid two' }, REPEATS.map(([value, text]) => button(text, () => { d.repeat = value; d.alsoSkip = null; render(); reveal('next'); },
-        value === d.repeat ? 'chosen' : null, { 'aria-pressed': String(value === d.repeat), disabled: state.saving }))),
-      h('div', { id: 'next', class: 'after' },
-        button(state.saving ? '正在保存…' : '确定', submit, 'primary wide', { disabled: state.saving }),
-        button('上一步', () => open('time'), 'wide', { disabled: state.saving }),
-        backButton('不要了，回到时间表')),
-    ].filter(Boolean);
-  }
-
   function submit() {
+    readWheels();
     const d = state.draft;
-    if (!d.title.trim()) return notify('请写上名称，或点一个常用名称。');
+    const problem = timeProblem();
+    if (problem) return notify(problem);
+    if (!d.title.trim()) return notify('请写上事件，或点一个例子。');
     if (!d.contact.trim()) return notify('请写上联系人。');
     const item = draftItem();
     if (item.from) {
@@ -536,15 +577,17 @@
         return open('clash');
       }
     }
-    const verb = d.old ? '改为' : '预订';
     const weekly = !item.from ? '' : item.until ? '，每周重复，到' + C.dayText(item.until) : '，每周重复';
     const except = item.from && d.alsoSkip ? '（' + d.alsoSkip.map(C.dayText).join('、') + '除外）' : '';
     const moved = d.old && (d.old.start !== d.start || d.old.end !== d.end) ? '（原来是 ' + C.range(d.old.start, d.old.end) + '）' : '';
     const news = describe(item, d.date) + weekly + except + moved;
     save(
-      () => store.update(state.user.name + ' ' + verb + ' ' + news, (data) => (d.old
-        ? C.edit(state.config, data, state.user, d.old, d.scope, item)
-        : C.add(state.config, data, item))),
+      () => store.update(record(d.old ? '修改' : '新增', item, {
+        before: d.old && detail(d.old, d.date) + (d.old.weekly ? (d.scope === 'rest' ? '，这次和以后每周' : '，只这一次') : ''),
+        after: detail(item, d.date) + weekly + except,
+      }), (data) => (d.old
+        ? C.edit(data, state.user, d.old, d.scope, item)
+        : C.add(data, item))),
       (data) => finish(data, d.date, d.old ? '改好了' : '订好了', state.user.name + (d.old ? ' 改为：' : ' 预订了：') + news));
   }
 
@@ -558,10 +601,10 @@
       h('div', { class: 'after' }),
       canSkip && button('跳过这几次，其余照订', () => {
         state.draft.alsoSkip = list.map((c) => c.date);
-        open('details');
+        open('form');
         submit();
       }, 'primary wide'),
-      button('换一个时间', () => { state.draft.gap = null; open('time'); }, 'wide'),
+      button('换一个时间', () => { state.draft.gap = null; open('form'); }, 'wide'),
       backButton('不要了，回到时间表'),
     ].flat().filter(Boolean);
   }
@@ -628,7 +671,7 @@
       signupSwitch(),
       button('添加使用者', () => { state.person = { name: '', admin: false }; open('person'); }, 'primary wide'),
       state.people.people.map((p) => h('div', { class: 'person' },
-        h('p', null, h('strong', null, p.name), p.admin && p.name !== '管理者' ? '（管理者）' : ''),
+        h('p', null, h('strong', null, p.name), '（口令 ' + p.no + ' 号' + (p.admin ? '，管理者' : '') + '）'),
         h('div', { class: 'pair' },
           button('换口令', () => { state.person = { id: p.id, name: p.name, admin: p.admin }; open('person'); }),
           p.id !== state.user.id && button('删除', () => { state.person = p; open('dropPerson'); })))),
@@ -642,7 +685,7 @@
       button([h('span', null, '大家可以自己创建口令'), h('strong', null, on ? '开' : '关')], () => save(
         async () => {
           const signup = on ? null : await P.makeSignup(state.user.token);
-          return store.updatePeople(state.user.name + (on ? ' 关闭' : ' 打开') + '自己创建口令', (now) => P.setSignup(now, signup));
+          return store.updatePeople(recordPeople((on ? '关闭' : '打开') + '“大家可以自己创建口令”'), (now) => P.setSignup(now, signup));
         },
         (next) => { state.people = next; render(); }), 'fold' + (on ? ' on' : ''), { role: 'switch', 'aria-checked': String(on), disabled: state.saving }),
       h('p', { class: 'soft' }, on ? '有群链接的人都可以创建口令并预订。' : '只有管理者可以创建口令。'));
@@ -666,12 +709,13 @@
         save(async () => {
           const file = await store.loadPeople();
           const person = await P.makePerson(file, state.user.token, d.name.trim(), d.admin, d.pass, d.id);
-          return store.updatePeople(state.user.name + (d.id ? ' 更换口令 ' : ' 添加使用者 ') + person.name, (now) => P.put(now, person));
+          return store.updatePeople(recordPeople((d.id ? '更换口令：' : '添加使用者：') + person.name), (now) => P.put(now, person));
         }, (next) => {
           state.people = next;
           if (d.id === state.user.id) {
             memory.set('pass', d.pass);
             state.user.mark = markOf(next, d.id);
+            state.user.no = next.people.find((p) => p.id === d.id).no;
           }
           state.newPass = { name: d.name.trim(), pass: P.clean(d.pass) };
           open('newPass');
@@ -689,7 +733,8 @@
       store.setWriter(makeWriter(token));
       try {
         const now = await store.updatePeople(person.name + ' 自己创建口令', (latest) => P.join(latest, person));
-        enter(now, { id: person.id, name: person.name, admin: false, token }, d.pass);
+        const { no } = now.people.find((p) => p.id === person.id);
+        enter(now, { id: person.id, no, name: person.name, admin: false, token }, d.pass);
       } catch (e) {
         store.setWriter(null);
         throw e;
@@ -727,7 +772,7 @@
       h('h1', null, '删除' + p.name + '？'),
       h('p', null, '这个口令会马上失效。已经订好的安排会留着，由管理者修改。'),
       button(state.saving ? '正在删除…' : '是，删除', () => save(
-        () => store.updatePeople(state.user.name + ' 删除使用者 ' + p.name, (now) => P.drop(now, p.id)),
+        () => store.updatePeople(recordPeople('删除使用者：' + p.name), (now) => P.drop(now, p.id)),
         (next) => { state.people = next; open('people'); notify('已删除' + p.name); }), 'danger wide', { disabled: state.saving }),
       button('不删除', () => open('people'), 'wide', { disabled: state.saving }),
     ];
@@ -735,8 +780,8 @@
 
   const VIEWS = {
     home: viewHome, login: viewLogin, account: viewAccount,
-    day: viewDay, time: viewTime, details: viewDetails, clash: viewClash, done: viewDone, picture: viewPicture,
-    people: viewPeople, person: viewPerson, newPass: viewNewPass, dropPerson: viewDropPerson,
+    day: viewDay, form: viewForm, clash: viewClash, done: viewDone, picture: viewPicture,
+    people: viewPeople, person: viewPerson, history: viewHistory, newPass: viewNewPass, dropPerson: viewDropPerson,
   };
   // 这几个画面显示成小弹窗，盖在时间表上面
   const DIALOGS = { event: viewEvent, editScope: viewEditScope, cancel: viewCancel, cancelScope: viewCancelScope };
@@ -751,11 +796,12 @@
     const same = view === 'home' && Object.keys(next).every((k) => next[k] === painted[k]);
     if (!same) {
       const y = window.scrollY;
+      const samePage = view === painted.view;
       app.replaceChildren(...VIEWS[view]().flat(Infinity).filter(Boolean));
       painted = next;
       for (const box of app.querySelectorAll('.wheel')) box.place();
       if (scroller && scroller.isConnected) scroller.scrollLeft = state.first * columnStep();
-      if (view === 'home') window.scrollTo(0, y);
+      if (view === 'home' || samePage) window.scrollTo(0, y);
     }
     renderDialog(inDialog);
   }
@@ -786,17 +832,17 @@
   // ---------- 启动 ----------
   const keyInLink = () => (/[#&]k=([\w-]+)/.exec(location.hash) || [])[1];
 
-  // 试用模式的示例：两个使用者、一个管理者、一个每周的主日崇拜
+  // 试用模式的示例：两个使用者、一个管理者、一个每周的主日聚会
   async function demoStore() {
-    const seed = { 'config.json': { title: '大堂使用表', open: '08:00', close: '20:00', titles: ['诗班排练', '青年聚会', '祷告会', '示范练习'] } };
-    if (!localStorage.getItem('hall-demo3:people.json')) {
+    const seed = { 'config.json': { title: '大堂使用表' } };
+    if (!localStorage.getItem('hall-demo4:people.json')) {
       let file = await P.create('管理者', 'admin1', 'demo');
       const admin = await P.login(file, 'admin1');
       file = P.put(file, await P.makePerson(file, admin.token, '王姐妹', false, 'wang1'));
       file = P.put(file, await P.makePerson(file, admin.token, '李弟兄', false, 'li1'));
-      localStorage.setItem('hall-demo3:people.json', JSON.stringify({ sha: '1', text: JSON.stringify(file) }));
-      const worship = { id: 'worship', owner: admin.id, title: '主日崇拜', contact: '管理者', from: C.addDays(thisWeek, -28), until: null, skip: [], start: 600, end: 720 };
-      localStorage.setItem('hall-demo3:bookings.json', JSON.stringify({ sha: '1', text: JSON.stringify({ singles: [], series: [worship] }) }));
+      localStorage.setItem('hall-demo4:people.json', JSON.stringify({ sha: '1', text: JSON.stringify(file) }));
+      const worship = { id: 'worship', owner: admin.id, creator: '管理者', title: '主日聚会', contact: '管理者', from: C.addDays(thisWeek, -28), until: null, skip: [], start: 600, end: 720 };
+      localStorage.setItem('hall-demo4:bookings.json', JSON.stringify({ sha: '1', text: JSON.stringify({ singles: [], series: [worship] }) }));
     }
     const backend = S.localBackend(localStorage, seed);
     makeWriter = () => backend;

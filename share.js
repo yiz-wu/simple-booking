@@ -11,7 +11,7 @@
       title: config.title,
       days: dates.map((date) => ({
         name: C.dayText(date) + ' ' + C.dayName(date),
-        rows: sundays.includes(date) ? C.dayRows(config, data, date) : C.eventsOn(data, date).map((event) => ({ start: event.start, end: event.end, event })),
+        rows: sundays.includes(date) ? C.dayRows(data, date) : C.eventsOn(data, date).map((event) => ({ start: event.start, end: event.end, event })),
       })),
       updated: C.dayText(C.dateKey(now)) + ' ' + C.toText(now.getHours() * 60 + now.getMinutes()),
     };

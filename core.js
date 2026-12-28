@@ -2,6 +2,7 @@
 (function (root) {
   'use strict';
 
+  const DAY = 24 * 60; // 一天 24 小时都可以订
   const STEP = 5; // 滚轮上分钟的间隔。想精确到每一分钟，就改成 1
 
   class HallError extends Error {
@@ -49,18 +50,17 @@
   const weekOf = (key) => addDays(key, (7 - dayOf(key)) % 7);
 
   // ---------- 设置 ----------
+  const TITLES = ['敬拜组排练', '祷告会', '主日聚会', '培灵会', '诗班'];
   function parseConfig(raw) {
-    const open = toMin(raw.open);
-    const close = toMin(raw.close);
-    if (open >= close) throw new HallError('config', '开放时间不对');
-    const titles = (raw.titles || []).map((t) => String(t).trim()).filter(Boolean);
-    return { title: raw.title || '大堂使用表', open, close, titles };
+    const titles = (raw.titles || TITLES).map((t) => String(t).trim()).filter(Boolean);
+    return { title: raw.title || '大堂使用表', titles };
   }
 
   // ---------- 安排 ----------
   // 全部数据：{ singles: [...], series: [...] }
-  //   单次：{ id, owner, title, contact, date, start, end }
-  //   每周：{ id, owner, title, contact, from, until, skip, start, end }，until 为 null 表示一直重复
+  //   单次：{ id, owner, creator, title, contact, date, start, end }
+  //   每周：{ id, owner, creator, title, contact, from, until, skip, start, end }，until 为 null 表示一直重复
+  //   owner 是创建者的编号，creator 是创建者的名字
   const EMPTY = { singles: [], series: [] };
   const HORIZON = 104; // 一直重复的安排，往后检查两年
   const KEEP_DAYS = 90; // 太久以前的安排从文件里清掉，commit 历史里仍然找得到
@@ -75,21 +75,21 @@
       .sort(byStart);
   }
 
-  function freeGaps(config, data, date) {
+  function freeGaps(data, date) {
     const gaps = [];
-    let cursor = config.open;
+    let cursor = 0;
     for (const e of eventsOn(data, date)) {
-      if (e.start > cursor) gaps.push({ start: cursor, end: Math.min(e.start, config.close) });
+      if (e.start > cursor) gaps.push({ start: cursor, end: e.start });
       cursor = Math.max(cursor, e.end);
     }
-    if (cursor < config.close) gaps.push({ start: cursor, end: config.close });
-    return gaps.filter((g) => g.end > g.start);
+    if (cursor < DAY) gaps.push({ start: cursor, end: DAY });
+    return gaps;
   }
 
   // 某一天从早到晚：有安排的和空闲的。空闲的没有 event
-  function dayRows(config, data, date) {
+  function dayRows(data, date) {
     return eventsOn(data, date).map((event) => ({ start: event.start, end: event.end, event }))
-      .concat(freeGaps(config, data, date)).sort(byStart);
+      .concat(freeGaps(data, date)).sort(byStart);
   }
 
   // 从 from 到 to 之间，有安排的平日（周一到周六）
@@ -131,10 +131,10 @@
   const canEdit = (user, item) => Boolean(user && (user.admin || item.owner === user.id));
   const has = (data, id) => data.singles.some((e) => e.id === id) || data.series.some((s) => s.id === id);
 
-  function add(config, data, item) {
+  function add(data, item) {
     if (has(data, item.id)) return data;
     if (!item.title || !item.contact) throw new HallError('blank');
-    if (!(item.start >= config.open && item.end <= config.close && item.start < item.end)) throw new HallError('closed');
+    if (!(item.start >= 0 && item.end <= DAY && item.start < item.end)) throw new HallError('closed');
     const hit = clashes(data, item)[0];
     if (hit) throw new HallError('taken', hit);
     return item.date
@@ -158,11 +158,11 @@
   }
 
   // 改动 = 拿掉旧的，放进新的（新的有新 id），一次写入
-  function edit(config, data, user, target, scope, item) {
+  function edit(data, user, target, scope, item) {
     if (has(data, item.id)) return data;
     const without = remove(data, user, target, scope);
     if (without === data) throw new HallError('gone');
-    return add(config, without, item);
+    return add(without, item);
   }
 
   function prune(data, today) {
@@ -219,7 +219,7 @@
   }
 
   const api = {
-    STEP, EMPTY, HallError, toMin, toText, range, lengthText, dateKey, addDays, dayName, dayText, weekOf,
+    DAY, STEP, EMPTY, TITLES, HallError, toMin, toText, range, lengthText, dateKey, addDays, dayName, dayText, weekOf,
     parseConfig, eventsOn, dayRows, freeGaps, busyWeekdays, datesOf, clashes, earliestStart,
     canEdit, add, remove, edit, prune, bytesToB64, b64ToBytes, textToB64, b64ToText, randomId, newKey, newSalt, passKey, seal, unseal,
   };

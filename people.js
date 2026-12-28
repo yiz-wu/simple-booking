@@ -1,5 +1,6 @@
 // 使用者和口令。
-// people.json：{ salt, signup, people: [{ id, name, admin, pub, priv, token }] }
+// people.json：{ salt, signup, nextNo, people: [{ id, no, name, admin, pub, priv, token }] }
+// no 是口令编号，每个新口令一个新号，修改记录里用它代替口令本身。
 // 每个人有一对钥匙：私钥用自己的口令锁住，GitHub 写入密钥用每个人的公钥各锁一份。
 // 所以更换写入密钥时不需要知道大家的口令，被删除的人也打不开新的密钥。
 // signup 存在时，表示管理者允许大家自己创建口令。
@@ -37,7 +38,7 @@
     const { person, priv } = found;
     const key = await crypto.subtle.importKey('pkcs8', C.b64ToBytes(priv), RSA, false, ['decrypt']);
     const token = new TextDecoder().decode(await crypto.subtle.decrypt(RSA, key, C.b64ToBytes(person.token)));
-    return { id: person.id, name: person.name, admin: person.admin, token };
+    return { id: person.id, no: person.no, name: person.name, admin: person.admin, token };
   }
 
   // 做一条新记录；口令已经有人用时报错。给了 id 就是替这个人换口令
@@ -51,7 +52,7 @@
   }
 
   async function create(adminName, adminPass, token) {
-    const file = { salt: C.newSalt(), signup: null, people: [] };
+    const file = { salt: C.newSalt(), signup: null, nextNo: 1, people: [] };
     return put(file, await makePerson(file, token, adminName, true, adminPass));
   }
 
@@ -61,9 +62,10 @@
     return Object.assign({}, file, { signup: null, people });
   }
 
-  // 新增，或替换同一个 id 的记录
+  // 新增，或替换同一个 id 的记录。编号在这里给，两个人同时创建也不会重号
   function put(file, person) {
-    return Object.assign({}, file, { people: file.people.filter((p) => p.id !== person.id).concat(person) });
+    const no = file.nextNo || 1;
+    return Object.assign({}, file, { nextNo: no + 1, people: file.people.filter((p) => p.id !== person.id).concat(Object.assign({ no }, person)) });
   }
   function drop(file, id) {
     const people = file.people.filter((p) => p.id !== id);

@@ -81,7 +81,9 @@ div.slot { border: 1px solid var(--line); border-radius: 10px; }
 .picture { display: block; width: 100%; height: auto; border: 1px solid var(--line); margin-bottom: 20px; }
 
 /* 时间滚轮：中间那一格就是选中的 */
-.clock { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; margin-bottom: 8px; }
+.clocks { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+.clocks h2 { margin: 0 0 8px; text-align: center; }
+.clock { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4px; }
 .wheel {
   height: 144px;
   overflow-y: auto;
@@ -97,8 +99,7 @@ div.slot { border: 1px solid var(--line); border-radius: 10px; }
 .wheel div { height: 48px; line-height: 48px; text-align: center; color: var(--soft); scroll-snap-align: center; cursor: pointer; }
 .wheel div.on { color: var(--ink); font-size: 24px; font-weight: 700; }
 .wheel::before, .wheel::after { content: ""; display: block; height: 48px; }
-.time-title { margin: 20px 0 8px; }
-.verdict { margin: 20px 0; min-height: 58px; }
+.verdict { margin: 14px 0 20px; min-height: 58px; }
 .verdict.bad { color: var(--danger); }
 
 /* 填写 */
