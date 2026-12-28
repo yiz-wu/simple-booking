@@ -105,6 +105,7 @@ div.slot { border: 1px solid var(--line); border-radius: 10px; }
 /* 填写 */
 .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
 .grid.two { grid-template-columns: repeat(2, 1fr); }
+.grid.one { grid-template-columns: 1fr; }
 .grid button { padding: 8px 4px; }
 .grid span { display: block; }
 .names { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
@@ -181,3 +182,6 @@ body.locked { overflow: hidden; }
   text-align: center;
 }
 #notice:empty { display: none; }
+
+/* 重复多少次 */
+.times { grid-template-columns: auto 96px auto; justify-content: center; gap: 14px; margin-top: 18px; }

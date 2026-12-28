@@ -59,7 +59,9 @@
   // ---------- 安排 ----------
   // 全部数据：{ singles: [...], series: [...] }
   //   单次：{ id, owner, creator, title, contact, date, start, end }
-  //   每周：{ id, owner, creator, title, contact, from, until, skip, start, end }，until 为 null 表示一直重复
+  //   重复：{ id, owner, creator, title, contact, from, until, weeks, skip, start, end }，until 为 null 表示一直重复
+  //     weeks 没有：每周；'first'：只在每个月第一周；'notfirst'：每周，除了第一周
+  //     “第一周”指当月第一个主日（或第一个周一、周二……），也就是 1 日到 7 日之间的那一天
   //   owner 是创建者的编号，creator 是创建者的名字
   const EMPTY = { singles: [], series: [] };
   const HORIZON = 104; // 一直重复的安排，往后检查两年
@@ -67,7 +69,20 @@
 
   const overlaps = (a, b) => a.start < b.end && b.start < a.end;
   const byStart = (a, b) => a.start - b.start || a.end - b.end;
-  const runsOn = (s, date) => dayOf(s.from) === dayOf(date) && date >= s.from && (!s.until || date <= s.until) && !s.skip.includes(date);
+  const inWeeks = (weeks, date) => !weeks || (fromKey(date).getDate() <= 7) === (weeks === 'first');
+  const runsOn = (s, date) => dayOf(s.from) === dayOf(date) && date >= s.from && (!s.until || date <= s.until)
+    && inWeeks(s.weeks, date) && !s.skip.includes(date);
+
+  // 从 date 起，同一个星期几里第一个符合的日子
+  function firstDate(date, weeks) {
+    while (!inWeeks(weeks, date)) date = addDays(date, 7);
+    return date;
+  }
+  function repeatText(s) {
+    const first = '每个月第一个' + dayName(s.from);
+    const text = s.weeks === 'first' ? first + '重复' : s.weeks === 'notfirst' ? '每周重复，' + first + '除外' : '每周重复';
+    return text + (s.until ? '，到' + dayText(s.until) : '');
+  }
 
   function eventsOn(data, date) {
     return data.singles.filter((e) => e.date === date)
@@ -103,7 +118,7 @@
     if (item.date) return [item.date];
     const out = [];
     for (let n = 0, d = item.from; n < HORIZON && (!item.until || d <= item.until); n++, d = addDays(d, 7)) {
-      if (!item.skip.includes(d)) out.push(d);
+      if (inWeeks(item.weeks, d) && !item.skip.includes(d)) out.push(d);
     }
     return out;
   }
@@ -220,7 +235,7 @@
 
   const api = {
     DAY, STEP, EMPTY, TITLES, HallError, toMin, toText, range, lengthText, dateKey, addDays, dayName, dayText, weekOf,
-    parseConfig, eventsOn, dayRows, freeGaps, busyWeekdays, datesOf, clashes, earliestStart,
+    parseConfig, eventsOn, dayRows, freeGaps, busyWeekdays, datesOf, clashes, earliestStart, firstDate, repeatText,
     canEdit, add, remove, edit, prune, bytesToB64, b64ToBytes, textToB64, b64ToText, randomId, newKey, newSalt, passKey, seal, unseal,
   };
   root.HallCore = api;

@@ -1,5 +1,5 @@
 // 读写数据。GitHub 仓库里有三个文件，每次改动一个 commit：
-//   config.json 大堂资料，bookings.json 全部安排，people.json 使用者和加密的口令
+//   config.json 标题和常用事件，bookings.json 全部安排，people.json 使用者和加密的口令
 (function (root) {
   'use strict';
   const Core = root.HallCore || require('./core.js');

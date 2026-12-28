@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>使用表：管理者设置</title>
+  <meta name="robots" content="noindex">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="style.css?v=8">
+</head>
+<body>
+<main>
+  <h1>管理者设置</h1>
+  <p>给一个新地方开通时间表，或给已有的地方换密钥。填好后会得到两样东西：一个<strong>设置文件</strong>和一条<strong>微信群链接</strong>。</p>
+  <p>密钥只会从这台电脑发给 GitHub，不会发到别处。请用自己的电脑操作。步骤见 <a href="https://github.com/yiz-wu/simple-booking#readme">使用说明</a>。</p>
+
+  <form id="form">
+    <h2>哪个地方</h2>
+    <label>代号 <small>小写字母、数字或 -，例如 qingnian。会出现在网址里，每个地方不能相同。只有大堂留空</small>
+      <input id="place" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </label>
+    <p id="warning" role="status"></p>
+    <label>标题 <small>显示在时间表最上面</small>
+      <input id="title" required maxlength="20" placeholder="例如：青年班教室使用表" autocomplete="off">
+    </label>
+
+    <h2>数据仓库</h2>
+    <label>数据仓库属于哪个 GitHub 用户
+      <input id="owner" required value="yiz-wu" autocomplete="off" spellcheck="false">
+    </label>
+    <label>数据仓库的名字 <small>私有仓库，每个地方一个，不要共用</small>
+      <input id="repo" required autocomplete="off" spellcheck="false">
+    </label>
+    <label>只读密钥 <small>数据仓库 Contents：Read-only。用来看时间表</small>
+      <input id="readToken" type="password" required autocomplete="off">
+    </label>
+    <label>读写密钥 <small>数据仓库 Contents：Read and write。要输入口令才能用到</small>
+      <input id="writeToken" type="password" required autocomplete="off">
+    </label>
+
+    <h2>管理者</h2>
+    <label>管理者姓名
+      <input id="adminName" value="管理者" autocomplete="off">
+    </label>
+    <label>管理者口令 <small>字母和数字，建议 10 位以上。如果以前设置过，请填原来的管理者口令</small>
+      <input id="adminPass" required autocomplete="off" autocapitalize="none" spellcheck="false">
+    </label>
+
+    <h2>常用事件</h2>
+    <label>预订时的例子 <small>一行一个，点一下就填好。以后要改，直接改数据仓库里的 config.json</small>
+      <textarea id="titles" rows="6">敬拜组排练
+祷告会
+主日聚会
+培灵会
+诗班</textarea>
+    </label>
+
+    <h2>网页</h2>
+    <label>网页仓库属于哪个 GitHub 用户
+      <input id="siteOwner" required value="yiz-wu" autocomplete="off" spellcheck="false">
+    </label>
+    <label>网页仓库的名字
+      <input id="site" required value="simple-booking" autocomplete="off" spellcheck="false">
+    </label>
+    <button class="primary wide" id="go">检查并生成</button>
+  </form>
+
+  <p id="status" role="status" aria-live="polite"></p>
+
+  <section id="result" hidden>
+    <h2>1. 下载并上传设置文件</h2>
+    <button type="button" class="primary wide" id="download">下载</button>
+    <p id="where"></p>
+    <p><a id="upload" target="_blank" rel="noopener">打开上传页面</a></p>
+    <h2>2. 微信群链接</h2>
+    <p>有这个链接的人都能看时间表和联系人，请只发到自己的群里。预订和修改还要另外输入口令。关掉这一页就看不到链接了，请先保存好。</p>
+    <textarea id="link" rows="4" readonly></textarea>
+    <button type="button" class="wide after" id="copy">复制链接</button>
+    <h2>3. 给每个人口令</h2>
+    <p>打开群链接，用管理者口令进入，点右上角自己的名字，再点“管理使用者和口令”。</p>
+  </section>
+</main>
+
+<script src="core.js?v=8"></script>
+<script src="people.js?v=8"></script>
+<script>
+(function () {
+  'use strict';
+  const C = window.HallCore;
+  const P = window.HallPeople;
+  const $ = (id) => document.getElementById(id);
+  const value = (id) => $(id).value.trim();
+  const API = (location.hostname === 'localhost' && new URLSearchParams(location.search).get('api')) || 'https://api.github.com'; // ?api= 只供本机测试，免得有人用假链接骗走密钥
+  let file = '';
+  let name = '';
+
+  const PROBLEMS = {
+    badpass: '管理者口令不对。这个数据仓库以前设置过，要用原来的管理者口令。',
+    passchars: '管理者口令只能用字母和数字。',
+  };
+
+  function readHallInfo() {
+    const info = {
+      title: value('title'),
+      titles: value('titles').split('\n').map((s) => s.trim()).filter(Boolean),
+    };
+    return info;
+  }
+
+  async function github(token, path, options) {
+    let res;
+    try {
+      res = await fetch(API + '/repos/' + encodeURIComponent(value('owner')) + '/' + encodeURIComponent(value('repo')) + path, Object.assign({
+        cache: 'no-store',
+        headers: { Accept: 'application/vnd.github+json', Authorization: 'Bearer ' + token, 'X-GitHub-Api-Version': '2022-11-28' },
+      }, options));
+    } catch (e) {
+      throw new Error('连不上 GitHub，请检查网络。');
+    }
+    return { status: res.status, body: await res.json().catch(() => ({})) };
+  }
+
+  async function put(token, path, text, message) {
+    const old = await github(token, '/contents/' + path);
+    const payload = { message, content: C.textToB64(text) };
+    if (old.status === 200) payload.sha = old.body.sha;
+    const { status } = await github(token, '/contents/' + path, { method: 'PUT', body: JSON.stringify(payload) });
+    return status === 200 || status === 201;
+  }
+  const pretty = (x) => JSON.stringify(x, null, 2) + '\n';
+
+  const placeCode = () => value('place').toLowerCase();
+  function placeWarning() {
+    $('warning').textContent = placeCode() ? '' : '代号留空，会替换大堂现在的设置。如果是新的地方，请填代号。';
+  }
+  $('place').addEventListener('input', placeWarning);
+  placeWarning();
+
+  // 这个代号如果已经给了别的数据仓库，就不能再用，免得盖掉别人的设置
+  async function checkFree(name, place) {
+    const host = value('siteOwner').toLowerCase() + '.github.io';
+    const site = value('site');
+    const base = location.hostname === 'localhost' ? '/' : 'https://' + host + '/' + (site.toLowerCase() === host ? '' : site + '/');
+    let text;
+    try {
+      const res = await fetch(base + (place ? 'places/' : '') + name + '?t=' + Date.now(), { cache: 'no-store' });
+      if (res.status === 404) return;
+      if (!res.ok) throw new Error();
+      text = await res.text();
+    } catch (e) {
+      throw new Error('没办法确认这个代号有没有人用。请检查网络和网页仓库的名字，再试一次。');
+    }
+    const used = (key) => (new RegExp('"' + key + '":\\s*"([^"]+)"').exec(text) || [])[1];
+    if (!used('repo')) return;
+    if ((used('owner') + '/' + used('repo')).toLowerCase() !== (value('owner') + '/' + value('repo')).toLowerCase()) {
+      throw new Error(place ? '代号“' + place + '”已经有别的地方在用，请换一个。' : '代号留空是给大堂用的，但数据仓库不是大堂的。新的地方请填一个代号。');
+    }
+  }
+
+  $('form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    $('go').disabled = true;
+    $('result').hidden = true;
+    $('status').textContent = '正在检查…';
+    try {
+      const info = readHallInfo();
+      const place = placeCode();
+      if (!/^[a-z0-9-]*$/.test(place)) throw new Error('代号只能用小写字母、数字和 -。');
+      name = place ? place + '.js' : 'config.js';
+      await checkFree(name, place);
+      const readToken = value('readToken');
+      const writeToken = value('writeToken');
+      P.clean(value('adminPass'));
+      for (const [name, token] of [['只读密钥', readToken], ['读写密钥', writeToken]]) {
+        const repo = await github(token, '');
+        if (repo.status === 401) throw new Error(name + '无效或已经过期。');
+        if (repo.status !== 200) throw new Error('用' + name + '找不到数据仓库。请检查用户名、仓库名，以及密钥有没有选中这个仓库。');
+        if (!repo.body.private) throw new Error('数据仓库是公开的，任何人都能看到。请先把它改成私有（Private）。');
+      }
+      const stamp = new Date().toISOString() + '\n';
+      if (await put(readToken, 'last-setup.txt', stamp, '管理者 检查只读密钥')) {
+        throw new Error('只读密钥竟然可以写入。请重新建一个 Contents 为 Read-only 的密钥，并删除现在这个。');
+      }
+      if (!await put(writeToken, 'last-setup.txt', stamp, '管理者 生成新链接')) {
+        throw new Error('读写密钥不能写入。请检查 Contents 权限是不是 Read and write。');
+      }
+
+      // 以前设置过就保留所有人的口令，只换掉里面的密钥
+      const found = await github(writeToken, '/contents/people.json');
+      if (found.status !== 200 && found.status !== 404) throw new Error('读不到 people.json，请再试一次。');
+      let people;
+      if (found.status === 200) {
+        const old = JSON.parse(C.b64ToText(found.body.content));
+        const admin = await P.login(old, value('adminPass'));
+        if (!admin.admin) throw new Error('这是普通使用者的口令，请填管理者口令。');
+        people = await P.changeToken(old, writeToken);
+      } else {
+        people = await P.create(value('adminName') || '管理者', value('adminPass'), writeToken);
+      }
+      if (!await put(writeToken, 'people.json', pretty(people), '管理者 更新密钥')) throw new Error('people.json 没有写成功，请再试一次。');
+      const existing = await github(writeToken, '/contents/config.json');
+      if (existing.status === 404 && !await put(writeToken, 'config.json', pretty(info), '管理者 初始设置')) throw new Error('config.json 没有写成功，请再试一次。');
+
+      const key = C.newKey();
+      const config = { owner: value('owner'), repo: value('repo'), sealed: await C.seal(key, readToken) };
+      file = '// 由 setup.html 生成。里面的只读密钥已经加密，可以公开。\nwindow.HALL_CONFIG = ' + JSON.stringify(config, null, 2) + ';\n';
+      const site = value('site');
+      const host = value('siteOwner').toLowerCase() + '.github.io';
+      $('download').textContent = '下载 ' + name;
+      $('where').textContent = place
+        ? '上传到网页仓库的 places 文件夹，文件名不要改。'
+        : '上传到网页仓库的最外层，替换原来的 config.js。';
+      $('upload').href = 'https://github.com/' + value('siteOwner') + '/' + site + '/upload/main' + (place ? '/places' : '');
+      $('link').value = 'https://' + host + '/' + (site.toLowerCase() === host ? '' : site + '/') + (place ? '?p=' + place : '') + '#k=' + key;
+      $('status').textContent = found.status === 200 ? '检查通过。这个数据仓库以前设置过，原来的标题、口令和常用事件都保留了。“自己创建口令”已关闭，需要时请管理者再打开。' : '检查通过，管理者和常用事件已经写入数据仓库。';
+      $('result').hidden = false;
+      $('result').scrollIntoView({ behavior: 'smooth' });
+    } catch (e) {
+      $('status').textContent = '没有成功：' + (PROBLEMS[e.code] || e.detail || e.message);
+    } finally {
+      $('go').disabled = false;
+    }
+  });
+
+  $('download').addEventListener('click', () => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([file], { type: 'text/javascript' }));
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  });
+  $('copy').addEventListener('click', async () => {
+    $('link').select();
+    try { await navigator.clipboard.writeText($('link').value); } catch (e) { document.execCommand('copy'); }
+    $('copy').textContent = '已复制';
+  });
+})();
+</script>
+</body>
+</html>

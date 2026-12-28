@@ -5,7 +5,10 @@
   const S = window.HallStore;
   const P = window.HallPeople;
   const Share = window.HallShare;
-  const setup = window.HALL_CONFIG;
+
+  // 网址里的 ?p=代号 说明是哪个地方。没有就是大堂，用 config.js；其他地方用 places/代号.js
+  const place = (new URLSearchParams(location.search).get('p') || '').toLowerCase();
+  let setup = null;          // 这个地方的“盒子”；null 表示试用模式
   const app = document.getElementById('app');
   const noticeBox = document.getElementById('notice');
   const dialog = document.getElementById('dialog');
@@ -29,10 +32,12 @@
     config: (d) => '设置有误，请告诉管理者：' + d,
   };
 
+  // 每个地方分开记，同时用两处的人不会弄混钥匙和口令
+  const mine = 'hall:' + (place ? place + ':' : '');
   const memory = {
-    get(name) { try { return localStorage.getItem('hall:' + name); } catch (e) { return null; } },
+    get(name) { try { return localStorage.getItem(mine + name); } catch (e) { return null; } },
     set(name, value) {
-      try { if (value == null) localStorage.removeItem('hall:' + name); else localStorage.setItem('hall:' + name, value); } catch (e) { /* 手机不让存也能用 */ }
+      try { if (value == null) localStorage.removeItem(mine + name); else localStorage.setItem(mine + name, value); } catch (e) { /* 手机不让存也能用 */ }
     },
   };
 
@@ -112,6 +117,7 @@
       // 内容没变就留着原来的，免得页面白白重画
       if (JSON.stringify([config, data]) !== JSON.stringify([state.config, state.data])) Object.assign(state, { config, data });
       state.error = null;
+      document.title = config.title;
     } catch (e) {
       if (turn !== loadTurn) return;
       if (!state.data || e.code !== 'network') state.error = e; // 已经有时间表时，偶尔断网不打断
@@ -182,7 +188,7 @@
     const { config, data, error, user } = state;
     scroller = null;
     const out = [h('div', { class: 'top' },
-      h('h1', null, config ? config.title : '大堂使用表'),
+      h('h1', null, config ? config.title : document.title),
       data && button(user ? user.name : '输入口令', () => open(user ? 'account' : 'login')))];
     if (!setup) out.push(h('p', { class: 'demo' }, '试用模式：数据只存在这台手机里。试用口令：wang1、li1，管理者 admin1'));
     if (error) {
@@ -373,7 +379,7 @@
   function lines(e) {
     return h('div', { class: 'lines' },
       h('span', null, fullDay(e.date) + ' ' + C.range(e.start, e.end)),
-      e.weekly && h('span', null, e.until ? '每周重复，到' + C.dayText(e.until) : '每周重复'),
+      e.weekly && h('span', null, C.repeatText(e)),
       h('span', null, '联系人：' + e.contact),
       e.creator && h('span', null, '创建者：' + e.creator));
   }
@@ -391,17 +397,18 @@
     }
     return out.concat(closeButton());
   }
+  const later = (e) => (e.weeks === 'first' ? '以后每个月' : '以后每周');
   function viewEditScope() {
     const e = state.picked;
     return [h('h2', null, '要改哪几次？'), h('p', null, e.title),
       button('只改' + C.dayText(e.date) + '这一次', () => startEdit('one'), 'wide'),
-      button(C.dayText(e.date) + '和以后每周', () => startEdit('rest'), 'wide'),
+      button(C.dayText(e.date) + '和' + later(e), () => startEdit('rest'), 'wide'),
       closeButton('不改了')];
   }
   function cancelButton(text, scope, news) {
     const e = state.picked;
     return button(state.saving ? '正在取消…' : text, () => save(
-      () => store.update(record('取消', e, { before: detail(e, e.date) + (e.weekly ? (scope === 'rest' ? '，这次和以后每周' : '，只这一次') : '') }), (data) => C.remove(data, state.user, e, scope)),
+      () => store.update(record('取消', e, { before: detail(e, e.date) + (e.weekly ? (scope === 'rest' ? '，这次和' + later(e) : '，只这一次') : '') }), (data) => C.remove(data, state.user, e, scope)),
       (data) => finish(data, e.date, '已经取消了', state.user.name + ' 取消了：' + news)), 'danger wide', { disabled: state.saving });
   }
   function viewCancel() {
@@ -412,20 +419,20 @@
     const e = state.picked;
     return [h('h2', null, '要取消哪几次？'), h('p', null, e.title),
       cancelButton('只取消' + C.dayText(e.date) + '这一次', 'one', describe(e, e.date)),
-      cancelButton('取消' + C.dayText(e.date) + '和以后每周', 'rest', describe(e, e.date) + '，以及以后每周'),
+      cancelButton('取消' + C.dayText(e.date) + '和' + later(e), 'rest', describe(e, e.date) + '，以及' + later(e)),
       closeButton('不取消，保留')];
   }
 
   // ---------- 预订和修改 ----------
   function startNew(date, gap) {
-    state.draft = { id: C.randomId(9), date, gap, start: null, end: null, title: '', contact: state.user.name, repeat: 'once' };
+    state.draft = { id: C.randomId(9), date, gap, start: null, end: null, title: '', contact: state.user.name, repeat: 'once', times: 4, picked: date };
     open('form');
   }
   function startEdit(scope) {
     const e = state.picked;
     state.draft = {
       id: C.randomId(9), old: e, scope, owner: e.owner, creator: e.creator, date: e.date, start: e.start, end: e.end, title: e.title, contact: e.contact,
-      until: e.until, skip: (e.skip || []).filter((d) => d >= e.date),
+      until: e.until, weeks: e.weeks, skip: (e.skip || []).filter((d) => d >= e.date),
     };
     open('form');
   }
@@ -439,7 +446,9 @@
     const item = { id: d.id, owner: d.owner || state.user.id, creator: d.creator || state.user.name, title: d.title.trim(), contact: d.contact.trim() };
     if (d.old ? d.old.weekly && d.scope === 'rest' : d.repeat !== 'once') {
       item.from = d.date;
-      item.until = d.old ? d.until : d.repeat === 'always' ? null : C.addDays(d.date, (d.repeat - 1) * 7);
+      item.until = d.old ? d.until : d.repeat === 'times' ? lastTime(d) : null;
+      const weeks = d.old ? d.weeks : WEEKS_OF[d.repeat];
+      if (weeks) item.weeks = weeks;
       item.skip = (d.skip || []).concat(d.alsoSkip || []).sort();
     } else {
       item.date = d.date;
@@ -481,14 +490,51 @@
     }
   }
 
-  const REPEATS = [['once', '只这一次'], ['always', '每周，一直重复'], [4, '每周，共 4 次'], [8, '每周，共 8 次'], [12, '每周，共 12 次'], [26, '每周，共 26 次']];
+  const REPEATS = [['once', '不重复'], ['always', '每周一直重复'], ['first', '每个月第一周重复'], ['notfirst', '每周重复，除了第一周'], ['times', '重复多少次']];
+  const WEEKS_OF = { first: 'first', notfirst: 'notfirst' };
+  const TIMES = Array.from({ length: 51 }, (_, n) => n + 2); // 2 到 52 次
+  const lastTime = (d) => C.addDays(d.date, (d.times - 1) * 7);
+
+  // 选的那天不符合“第一周”的规则时，换到之后第一个符合的日子；改选别的再换回来
+  function pickRepeat(value) {
+    const d = state.draft;
+    readWheels();
+    d.repeat = value;
+    d.alsoSkip = null;
+    d.date = C.firstDate(d.picked, WEEKS_OF[value]);
+    render();
+  }
+  function repeatPart(off) {
+    const d = state.draft;
+    const note = h('p', { class: 'after', role: 'status' });
+    const day = C.dayName(d.date);
+    const say = () => {
+      const from = d.date === d.picked ? '从' + C.dayText(d.date) + '开始，'
+        : C.dayText(d.picked) + (d.repeat === 'first' ? '不是' : '是') + '第一周，所以从' + C.dayText(d.date) + '开始，';
+      note.textContent = {
+        once: '', always: from + '每个' + day + '都有。',
+        first: from + '每个月的第一个' + day + '。', notfirst: from + '每个' + day + '，每个月的第一个' + day + '除外。',
+        times: '每周一次，连这次一共 ' + d.times + ' 次，到' + C.dayText(lastTime(d)) + '为止。',
+      }[d.repeat];
+    };
+    say();
+    return [
+      h('h2', null, '要重复吗？'),
+      h('div', { class: 'grid one' }, REPEATS.map(([value, text]) => button(text, () => pickRepeat(value),
+        value === d.repeat ? 'chosen' : null, Object.assign({ 'aria-pressed': String(value === d.repeat) }, off)))),
+      d.repeat === 'times' && h('div', { class: 'clock times' }, h('strong', null, '一共'),
+        wheel('一共多少次', TIMES, d.times, (v) => { d.times = v; d.alsoSkip = null; say(); }), h('strong', null, '次')),
+      note,
+    ];
+  }
+
   function viewForm() {
     const d = state.draft;
     const off = { disabled: state.saving };
     const earliest = C.earliestStart(d.date, new Date());
     const free = C.freeGaps(dataWithoutOld(), d.date).filter((g) => g.end - C.STEP >= earliest);
     const heading = h('h1', null, (d.old ? '修改 ' : '预订 ') + fullDay(d.date));
-    if (!free.length) return [heading, h('p', null, '这一天已经没有空闲时间了。'), backButton()];
+    if (!free.length && (d.old || d.date === d.picked)) return [heading, h('p', null, '这一天已经没有空闲时间了。'), backButton()];
     if (d.start == null) defaultTime(d, d.gap || free[0], earliest);
 
     const verdict = h('p', { class: 'verdict', role: 'status' });
@@ -517,13 +563,11 @@
       h('label', null, '事件', title),
       h('div', { class: 'names' }, state.config.titles.map((t) => button(t, () => { d.title = title.value = t; }, null, off))),
       h('label', { class: 'after' }, '联系人', field('contact')),
-      !d.old && h('h2', null, '每周重复吗？'),
-      !d.old && h('div', { class: 'grid two' }, REPEATS.map(([value, text]) => button(text, () => { readWheels(); d.repeat = value; d.alsoSkip = null; render(); },
-        value === d.repeat ? 'chosen' : null, Object.assign({ 'aria-pressed': String(value === d.repeat) }, off)))),
+      !d.old && repeatPart(off),
       h('div', { class: 'after' }),
       button(state.saving ? '正在保存…' : '确定', submit, 'primary wide', off),
       backButton('不要了，回到时间表'),
-    ].filter(Boolean);
+    ].flat().filter(Boolean);
   }
 
   // 滚轮还没停稳就点了别的按钮时，以眼前看到的位置为准
@@ -570,20 +614,19 @@
     if (item.from) {
       const list = C.clashes(dataWithoutOld(), item);
       if (list.length) {
-        const dates = C.datesOf(item);
-        // 一直到最后都有冲突，说明撞上了另一个长期安排，跳过没有意义
-        const canSkip = list.length < dates.length && (item.until || list[list.length - 1].date !== dates[dates.length - 1]);
+        // 两个都一直重复的安排会永远撞下去，跳过没有意义
+        const canSkip = list.length < C.datesOf(item).length && (item.until || !list.some(({ event }) => event.weekly && !event.until));
         state.clash = { list, canSkip };
         return open('clash');
       }
     }
-    const weekly = !item.from ? '' : item.until ? '，每周重复，到' + C.dayText(item.until) : '，每周重复';
+    const weekly = item.from ? '，' + C.repeatText(item) : '';
     const except = item.from && d.alsoSkip ? '（' + d.alsoSkip.map(C.dayText).join('、') + '除外）' : '';
     const moved = d.old && (d.old.start !== d.start || d.old.end !== d.end) ? '（原来是 ' + C.range(d.old.start, d.old.end) + '）' : '';
     const news = describe(item, d.date) + weekly + except + moved;
     save(
       () => store.update(record(d.old ? '修改' : '新增', item, {
-        before: d.old && detail(d.old, d.date) + (d.old.weekly ? (d.scope === 'rest' ? '，这次和以后每周' : '，只这一次') : ''),
+        before: d.old && detail(d.old, d.date) + (d.old.weekly ? (d.scope === 'rest' ? '，这次和' + later(d.old) : '，只这一次') : ''),
         after: detail(item, d.date) + weekly + except,
       }), (data) => (d.old
         ? C.edit(data, state.user, d.old, d.scope, item)
@@ -612,7 +655,8 @@
   // ---------- 完成与分享 ----------
   function finish(data, date, title, news) {
     state.data = data;
-    const n = WEEKS.indexOf(C.weekOf(date));
+    const found = WEEKS.indexOf(C.weekOf(date));
+    const n = found < 0 ? WEEKS.length - 1 : found;
     if (n < state.first || n > state.first + 1) state.first = Math.min(n, WEEKS.length - 2);
     if (C.weekOf(date) !== date) state.weekdaysOpen = true; // 改了平日就展开，马上看得到
     state.done = { title, news };
@@ -638,7 +682,7 @@
   const shareModel = () => Share.model(state.config, state.data, [WEEKS[state.first], WEEKS[state.first + 1]], weekdaysFrom(), new Date());
   async function shareText(news) {
     // 网址里不带钥匙，免得转发到别处时泄露
-    const text = Share.text(shareModel(), news, location.protocol === 'https:' ? location.origin + location.pathname : null);
+    const text = Share.text(shareModel(), news, location.protocol === 'https:' ? location.origin + location.pathname + (place ? '?p=' + place : '') : null);
     if (await Share.copyText(text)) return notify('文字已复制，请到微信群里粘贴');
     state.picture = { text };
     open('picture');
@@ -760,7 +804,7 @@
       h('div', { class: 'summary' }, h('span', null, name), h('strong', null, '口令：' + pass)),
       h('p', null, '请现在就私下告诉对方。以后看不到这个口令，忘记了只能换新的。'),
       button('复制，私下发给对方', async () => {
-        const ok = await Share.copyText(name + '，您的大堂预订口令是：' + pass);
+        const ok = await Share.copyText(name + '，您在“' + state.config.title + '”的口令是：' + pass);
         notify(ok ? '已复制，请私下发给对方' : '这台手机不能复制，请抄下来。');
       }, 'primary wide'),
       button('回到使用者名单', () => open('people'), 'wide'),
@@ -826,7 +870,7 @@
   dialog.addEventListener('click', (e) => { if (e.target === dialog && !state.saving) home(); });
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !dialog.hidden && !state.saving) home(); });
   function stop(text) {
-    app.replaceChildren(h('h1', null, '大堂使用表'), h('p', null, text));
+    app.replaceChildren(h('h1', null, place ? '使用表' : document.title), h('p', null, text));
   }
 
   // ---------- 启动 ----------
@@ -849,7 +893,26 @@
     return S.createStore(backend);
   }
 
+  // 每十分钟换一个网址，免得手机一直用旧的盒子
+  function loadSetup() {
+    return new Promise((done, fail) => {
+      const script = document.createElement('script');
+      script.src = (place ? 'places/' + place + '.js' : 'config.js') + '?t=' + Math.floor(Date.now() / 600000);
+      script.onload = () => done(window.HALL_CONFIG || null);
+      script.onerror = () => fail(new C.HallError('noplace'));
+      document.head.append(script);
+    });
+  }
+
   async function start() {
+    if (place) document.title = '使用表';
+    if (!/^[a-z0-9-]{0,30}$/.test(place)) return stop('这个链接不对。请到微信群里点最新的链接。');
+    try {
+      setup = await loadSetup();
+    } catch (e) {
+      return stop('打不开这个时间表。请检查网络，再到微信群里点最新的链接。');
+    }
+    if (place && !setup) return stop('这个地方还没有设置好，请告诉管理者。');
     if (history.state && history.state.sub) history.replaceState(null, '');
     if (!setup) {
       store = await demoStore();
