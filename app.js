@@ -8,7 +8,8 @@
 
   // 网址里的 ?p=代号 说明是哪个地方。没有就是大堂，用 config.js；其他地方用 places/代号.js
   const place = (new URLSearchParams(location.search).get('p') || '').toLowerCase();
-  let setup = null;          // 这个地方的“盒子”；null 表示试用模式
+  const demo = place === 'demo'; // ?p=demo 是演示。网址里没有代号也没有钥匙时，也会转到这里
+  let setup = null;          // 这个地方的“盒子”
   let groupKey = null;       // 群链接里的钥匙，分享时带上，新来的人点开就能看
   const app = document.getElementById('app');
   const noticeBox = document.getElementById('notice');
@@ -43,7 +44,7 @@
   };
 
   // 可以滑到的范围：过去 4 周到以后 26 周
-  const PAST = 4;
+  const PAST = 52; // 可以往前看一年
   const today = C.dateKey(new Date());
   const thisWeek = C.weekOf(today);
   const WEEKS = Array.from({ length: PAST + 27 }, (_, n) => C.addDays(thisWeek, (n - PAST) * 7));
@@ -185,13 +186,18 @@
   }
 
   // ---------- 首页 ----------
+  const DEMO_PASSES = '演示口令：wang1、li1，管理者 admin1';
   function viewHome() {
     const { config, data, error, user } = state;
     scroller = null;
     const out = [h('div', { class: 'top' },
       h('h1', null, config ? config.title : document.title),
       data && button(user ? user.name : '输入口令', () => open(user ? 'account' : 'login')))];
-    if (!setup) out.push(h('p', { class: 'demo' }, '试用模式：数据只存在这台手机里。试用口令：wang1、li1，管理者 admin1'));
+    if (demo) {
+      out.push(h('div', { class: 'demo' },
+        h('strong', null, '这是演示，不是真的时间表。'), '要看真的，请点微信群里的链接。',
+        h('div', null, '这里可以随便试，只存在您的手机里。'), h('div', null, DEMO_PASSES)));
+    }
     if (error) {
       out.push(h('p', null, error.code === 'network' ? '网络不好，读不到时间表。' : explain(error)));
       if (error.code !== 'badlink') out.push(button('重新读取', refresh, 'primary wide'));
@@ -234,7 +240,8 @@
     if (week === today) return '今天 主日';
     if (week === thisWeek) return '这个主日';
     if (week === C.addDays(thisWeek, 7)) return '下个主日';
-    return week < thisWeek ? '过去的主日' : '主日';
+    if (week < thisWeek) return week.slice(0, 4) === today.slice(0, 4) ? '过去的主日' : week.slice(0, 4) + '年';
+    return '主日';
   }
 
   // 平日单独一块：从今天（或左边那一周的周一）到右边那个主日之前，有安排才显示
@@ -667,10 +674,11 @@
     return [
       h('h1', null, '✓ ' + state.done.title),
       h('div', { class: 'summary' }, state.done.news),
+      demo && h('p', { class: 'demo' }, '这是演示，没有真的改动大堂的时间表。'),
       h('h2', null, '告诉大家'),
       shareButtons(state.done.news),
       backButton('回到时间表'),
-    ];
+    ].filter(Boolean);
   }
   function shareButtons(news) {
     return h('div', null,
@@ -877,19 +885,34 @@
   // ---------- 启动 ----------
   const keyInLink = () => (/[#&]k=([\w-]+)/.exec(location.hash) || [])[1];
 
-  // 试用模式的示例：两个使用者、一个管理者、一个每周的主日聚会
+  // 演示的内容：三个人，几种不同的重复。都存在自己的手机里，和真的时间表完全分开
   async function demoStore() {
-    const seed = { 'config.json': { title: '大堂使用表' } };
-    if (!localStorage.getItem('hall-demo4:people.json')) {
+    let box;
+    try {
+      box = localStorage;
+      box.setItem('hall-demo5:test', '1');
+    } catch (e) { // 手机不让存，就只记到关掉网页为止
+      const kept = new Map();
+      box = { getItem: (k) => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => { kept.set(k, v); } };
+    }
+    const put = (path, value) => box.setItem('hall-demo5:' + path, JSON.stringify({ sha: '1', text: JSON.stringify(value) }));
+    if (!box.getItem('hall-demo5:bookings.json')) {
       let file = await P.create('管理者', 'admin1', 'demo');
       const admin = await P.login(file, 'admin1');
-      file = P.put(file, await P.makePerson(file, admin.token, '王姐妹', false, 'wang1'));
-      file = P.put(file, await P.makePerson(file, admin.token, '李弟兄', false, 'li1'));
-      localStorage.setItem('hall-demo4:people.json', JSON.stringify({ sha: '1', text: JSON.stringify(file) }));
-      const worship = { id: 'worship', owner: admin.id, creator: '管理者', title: '主日聚会', contact: '管理者', from: C.addDays(thisWeek, -28), until: null, skip: [], start: 600, end: 720 };
-      localStorage.setItem('hall-demo4:bookings.json', JSON.stringify({ sha: '1', text: JSON.stringify({ singles: [], series: [worship] }) }));
+      file = P.put(file, await P.makePerson(file, admin.token, '王姐妹', false, 'wang1', 'wang'));
+      file = P.put(file, await P.makePerson(file, admin.token, '李弟兄', false, 'li1', 'li'));
+      put('people.json', file);
+      const from = C.addDays(thisWeek, -28);
+      const weekly = (id, owner, name, title, day, start, end, weeks) => Object.assign(
+        { id, owner, creator: name, title, contact: name, from: C.addDays(from, day), until: null, skip: [], start: start * 60, end: end * 60 }, weeks && { weeks });
+      put('bookings.json', { singles: [], series: [
+        weekly('d1', admin.id, '管理者', '主日聚会', 0, 10, 12),
+        weekly('d2', 'li', '李弟兄', '诗班', 0, 8.5, 9.5, 'notfirst'),
+        weekly('d3', 'wang', '王姐妹', '敬拜组排练', 0, 14, 15.5),
+        weekly('d4', 'li', '李弟兄', '祷告会', -4, 19.5, 21),
+      ] });
     }
-    const backend = S.localBackend(localStorage, seed);
+    const backend = S.localBackend(box, { 'config.json': { title: '大堂使用表（演示）' } });
     makeWriter = () => backend;
     return S.createStore(backend);
   }
@@ -909,13 +932,14 @@
     if (place) document.title = '使用表';
     if (!/^[a-z0-9-]{0,30}$/.test(place)) return stop('这个链接不对。请到微信群里点最新的链接。');
     try {
-      setup = await loadSetup();
+      if (!demo) setup = await loadSetup();
     } catch (e) {
       return stop('打不开这个时间表。请检查网络，再到微信群里点最新的链接。');
     }
-    if (place && !setup) return stop('这个地方还没有设置好，请告诉管理者。');
+    if (!place && !(setup && (keyInLink() || memory.get('key')))) return location.replace(location.pathname + '?p=demo');
+    if (place && !demo && !setup) return stop('这个地方还没有设置好，请告诉管理者。');
     if (history.state && history.state.sub) history.replaceState(null, '');
-    if (!setup) {
+    if (demo) {
       store = await demoStore();
     } else {
       const key = keyInLink() || memory.get('key');

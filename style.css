@@ -47,7 +47,7 @@ button:disabled { opacity: .5; cursor: default; }
 /* 首页 */
 .top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .top h1 { margin: 0; }
-.demo { background: #fff3cd; border-radius: 10px; padding: 10px 14px; }
+.demo { background: #fff3cd; border-radius: 10px; padding: 10px 14px; margin: 0 0 16px; }
 .move { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 20px; }
 .move button { padding: 8px 4px; }
 

@@ -47,7 +47,11 @@
         const { status, body } = await call('contents/' + path);
         if (status === 404) return null;
         if (status !== 200) fail(status);
-        return { sha: body.sha, text: Core.b64ToText(body.content) };
+        if (body.encoding !== 'none') return { sha: body.sha, text: Core.b64ToText(body.content) };
+        // 超过 1 MB 的文件，GitHub 只给编号，内容要另外读
+        const big = await call('git/blobs/' + body.sha);
+        if (big.status !== 200) fail(big.status);
+        return { sha: body.sha, text: Core.b64ToText(big.body.content) };
       },
       async write(path, text, sha, message) {
         const payload = { message, content: Core.textToB64(text) };
@@ -67,9 +71,9 @@
     };
   }
 
-  // 试用模式：数据只存在这台设备上
+  // 演示：数据只存在这台设备上
   function localBackend(storage, seed) {
-    const name = (path) => 'hall-demo4:' + path;
+    const name = (path) => 'hall-demo5:' + path;
     const log = () => JSON.parse(storage.getItem(name('log')) || '[]');
     return {
       async read(path) {
@@ -125,7 +129,7 @@
       load: async () => (await readJson('bookings.json', Core.EMPTY)).value,
       update: (message, apply) => update('bookings.json', Core.EMPTY, message, (data) => {
         const next = apply(data);
-        return next === data ? data : Core.prune(next, Core.dateKey(new Date()));
+        return next === data ? data : Core.tidy(next);
       }),
       history: (page) => (writer || reader).history(page),
       loadPeople: async () => (await readJson('people.json', null)).value,

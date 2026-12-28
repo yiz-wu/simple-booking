@@ -248,3 +248,23 @@ test('每个月第一周、除了第一周', () => {
   assert.equal(C.repeatText(first), '每个月第一个主日重复');
   assert.equal(C.repeatText({ ...rest, until: '2027-03-28' }), '每周重复，每个月第一个主日除外，到3月28日');
 });
+
+test('旧安排一直保留；文件超过 1 MB 也能读写', async () => {
+  const old = Array.from({ length: 9000 }, (_, n) => ({ id: 'old' + n, owner: 'wang', creator: '王姐妹', title: '敬拜组排练', contact: '王姐妹', date: C.addDays('2010-01-01', n % 5000), start: n < 5000 ? 600 : 720, end: n < 5000 ? 660 : 780 }));
+  const mock = createMock({ files: { 'config.json': CONFIG, 'bookings.json': { singles: old, series: [] } } });
+  await new Promise((r) => mock.server.listen(0, r));
+  try {
+    const connect = (token) => S.githubBackend({ owner: 'church', repo: 'hall-data', apiBase: 'http://localhost:' + mock.server.address().port, token });
+    const raw = await connect(READ).read('bookings.json');
+    assert.ok(Buffer.byteLength(raw.text) > 1024 * 1024);
+    const store = S.createStore(connect(READ));
+    store.setWriter(connect(WRITE));
+    await store.update('测试', (data) => C.add(data, { id: 'new', owner: 'wang', creator: '王姐妹', title: '新的', contact: '王姐妹', date: '2030-01-06', start: 600, end: 660 }));
+    const data = await store.load();
+    assert.equal(data.singles.length, 9001);
+    assert.equal(data.singles[0].date, '2010-01-01');
+    assert.equal(data.singles.at(-1).id, 'new');
+  } finally {
+    mock.server.close();
+  }
+});

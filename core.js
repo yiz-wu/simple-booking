@@ -65,7 +65,6 @@
   //   owner 是创建者的编号，creator 是创建者的名字
   const EMPTY = { singles: [], series: [] };
   const HORIZON = 104; // 一直重复的安排，往后检查两年
-  const KEEP_DAYS = 90; // 太久以前的安排从文件里清掉，commit 历史里仍然找得到
 
   const overlaps = (a, b) => a.start < b.end && b.start < a.end;
   const byStart = (a, b) => a.start - b.start || a.end - b.end;
@@ -180,13 +179,10 @@
     return add(without, item);
   }
 
-  function prune(data, today) {
-    const limit = addDays(today, -KEEP_DAYS);
-    const byDate = (a, b) => (a.date + a.start < b.date + b.start ? -1 : 1);
-    return {
-      singles: data.singles.filter((e) => e.date >= limit).sort(byDate),
-      series: data.series.filter((s) => !s.until || s.until >= limit),
-    };
+  // 按日期排好，方便直接看文件。旧的安排一直保留，不会清掉
+  function tidy(data) {
+    const byDate = (a, b) => (a.date === b.date ? a.start - b.start : a.date < b.date ? -1 : 1);
+    return { singles: data.singles.slice().sort(byDate), series: data.series };
   }
 
   // ---------- 编码与加密 ----------
@@ -236,7 +232,7 @@
   const api = {
     DAY, STEP, EMPTY, TITLES, HallError, toMin, toText, range, lengthText, dateKey, addDays, dayName, dayText, weekOf,
     parseConfig, eventsOn, dayRows, freeGaps, busyWeekdays, datesOf, clashes, earliestStart, firstDate, repeatText,
-    canEdit, add, remove, edit, prune, bytesToB64, b64ToBytes, textToB64, b64ToText, randomId, newKey, newSalt, passKey, seal, unseal,
+    canEdit, add, remove, edit, tidy, bytesToB64, b64ToBytes, textToB64, b64ToText, randomId, newKey, newSalt, passKey, seal, unseal,
   };
   root.HallCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

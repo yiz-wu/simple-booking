@@ -36,7 +36,7 @@ function createMock({ files = {}, serveSite = false } = {}) {
     if (req.method === 'OPTIONS') return send(204);
     if (url.pathname === '/__commits') return send(200, commits);
 
-    const m = /^\/repos\/church\/([\w-]+)(?:\/(?:contents\/(.+)|(commits)))?$/.exec(url.pathname);
+    const m = /^\/repos\/church\/([\w-]+)(?:\/(?:contents\/(.+)|(commits)|git\/blobs\/(\w+)))?$/.exec(url.pathname);
     if (m) {
       const token = (req.headers.authorization || '').replace('Bearer ', '');
       if (token !== READ && token !== WRITE) return send(401, { message: 'Bad credentials' });
@@ -45,9 +45,19 @@ function createMock({ files = {}, serveSite = false } = {}) {
         const from = (Number(url.searchParams.get('page')) - 1) * size;
         return send(200, commits.filter((c) => c.repo === m[1]).reverse().slice(from, from + size).map((c) => ({ commit: { message: c.message, author: { date: c.date } } })));
       }
+      if (m[4]) {
+        const file = [...store.values()].find((f) => f.sha === m[4]);
+        return file ? send(200, { sha: file.sha, encoding: 'base64', content: file.content }) : send(404, {});
+      }
       if (!m[2]) return send(200, { private: true });
       const name = m[1] === 'hall-data' ? m[2] : m[1] + ':' + m[2];
-      if (req.method === 'GET') return store.has(name) ? send(200, store.get(name)) : send(404, { message: 'Not Found' });
+      if (req.method === 'GET') {
+        const file = store.get(name);
+        if (!file) return send(404, { message: 'Not Found' });
+        // 和 GitHub 一样，超过 1 MB 就不直接给内容
+        const big = Buffer.from(file.content, 'base64').length > 1024 * 1024;
+        return send(200, big ? { sha: file.sha, encoding: 'none', content: '' } : { ...file, encoding: 'base64' });
+      }
       if (token !== WRITE) return send(403, { message: 'Resource not accessible by personal access token' });
       let raw = '';
       for await (const chunk of req) raw += chunk;
@@ -72,7 +82,7 @@ function createMock({ files = {}, serveSite = false } = {}) {
     const box = async (repo, key) => ({ owner: 'church', repo, apiBase: 'http://localhost:8787', sealed: await Core.seal(key, READ) });
     if (url.pathname === '/config.js') return js(await box('hall-data', KEY));
     if (url.pathname === '/places/qingnian.js') return js(await box('youth', KEY2));
-    if (url.pathname === '/site/config.js') return js(null); // /site/ 是没有设置过的试用模式
+    if (url.pathname === '/site/config.js') return js(null); // /site/ 是没有设置过的网页，会转到演示
     const name = (/^\/(?:site\/)?([\w.-]*)$/.exec(url.pathname) || [])[1];
     const file = path.join(SITE, name === '' ? 'index.html' : name || 'missing');
     if (!fs.existsSync(file)) return send(404, {});
