@@ -9,6 +9,7 @@
   // 网址里的 ?p=代号 说明是哪个地方。没有就是大堂，用 config.js；其他地方用 places/代号.js
   const place = (new URLSearchParams(location.search).get('p') || '').toLowerCase();
   let setup = null;          // 这个地方的“盒子”；null 表示试用模式
+  let groupKey = null;       // 群链接里的钥匙，分享时带上，新来的人点开就能看
   const app = document.getElementById('app');
   const noticeBox = document.getElementById('notice');
   const dialog = document.getElementById('dialog');
@@ -681,8 +682,8 @@
   // 分享的内容：时间表上看得见的那两周
   const shareModel = () => Share.model(state.config, state.data, [WEEKS[state.first], WEEKS[state.first + 1]], weekdaysFrom(), new Date());
   async function shareText(news) {
-    // 网址里不带钥匙，免得转发到别处时泄露
-    const text = Share.text(shareModel(), news, location.protocol === 'https:' ? location.origin + location.pathname + (place ? '?p=' + place : '') : null);
+    const link = groupKey && location.origin + location.pathname + (place ? '?p=' + place : '') + '#k=' + groupKey;
+    const text = Share.text(shareModel(), news, link);
     if (await Share.copyText(text)) return notify('文字已复制，请到微信群里粘贴');
     state.picture = { text };
     open('picture');
@@ -927,6 +928,7 @@
         return stop(explain(e));
       }
       memory.set('key', key);
+      groupKey = key;
       makeWriter = connect;
       store = S.createStore(connect(token));
     }
